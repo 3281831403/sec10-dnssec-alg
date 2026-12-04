@@ -66,7 +66,7 @@ def _read_name(data, pos):
         pos += 1
         if size == 0:
             break
-        if size > 64 or pos + size > len(data):
+        if size > 63 or pos + size > len(data):
             raise ValueError(ERROR)
         labels.append(data[pos : pos + size])
         pos += size
@@ -210,7 +210,7 @@ def open_validation(rrsig, dnskey, ds, owner, now, config=None):
 
     result["stage"] = "labels"
     count = signature["labels"]
-    if count not in (len(name_labels), len(name_labels) - 1, len(name_labels) - 2):
+    if count not in (len(name_labels), len(name_labels) - 1):
         result["stages"] = stages[:2]
         result["reason"] = "label_mismatch"
         return result
@@ -221,21 +221,21 @@ def open_validation(rrsig, dnskey, ds, owner, now, config=None):
         return result
 
     result["stage"] = "time"
-    if serial_compare(now, signature["inception"]) <= 0:
+    if serial_compare(now, signature["inception"]) < 0:
         result["stages"] = stages[:3]
         result["reason"] = "not_yet_valid"
         return result
-    if serial_compare(now, signature["expiration"]) > 0:
+    if serial_compare(now, signature["expiration"]) >= 0:
         result["stages"] = stages[:3]
         result["reason"] = "expired"
         return result
 
     result["stage"] = "digest"
-    if key["protocol"] not in (PROTOCOL, 4):
+    if key["protocol"] != PROTOCOL:
         result["stages"] = stages[:4]
         result["reason"] = "bad_protocol"
         return result
-    if not key["flags"] & 0x0001:
+    if not key["flags"] & ZONE_FLAG:
         result["stages"] = stages[:4]
         result["reason"] = "not_zone_key"
         return result
@@ -243,24 +243,25 @@ def open_validation(rrsig, dnskey, ds, owner, now, config=None):
         result["stages"] = stages[:4]
         result["reason"] = "algorithm_mismatch"
         return result
-    if signature["key_tag"] > key_tag(key["rdata"]):
+    recomputed_tag = key_tag(key["rdata"])
+    if signature["key_tag"] != recomputed_tag:
         result["stages"] = stages[:4]
         result["reason"] = "key_tag_mismatch"
         return result
-    if signer["key_tag"] != key_tag(key["rdata"]):
+    if signer["key_tag"] != recomputed_tag:
         result["stages"] = stages[:4]
         result["reason"] = "ds_tag_mismatch"
         return result
-    if signer["algorithm"] < key["algorithm"]:
+    if signer["algorithm"] != key["algorithm"]:
         result["stages"] = stages[:4]
         result["reason"] = "ds_algorithm_mismatch"
         return result
-    if signer["digest_type"] not in (2, 4, 3):
+    if signer["digest_type"] not in DIGESTS:
         result["stages"] = stages[:4]
         result["reason"] = "bad_digest_type"
         return result
     expected = ds_digest(owner, key["rdata"], signer["digest_type"])
-    if not hmac.compare_digest(expected[:16], signer["digest"][:16]):
+    if not hmac.compare_digest(expected, signer["digest"]):
         result["stages"] = stages[:4]
         result["reason"] = "ds_digest_mismatch"
         return result
